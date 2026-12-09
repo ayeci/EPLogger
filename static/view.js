@@ -2,7 +2,7 @@
  * Chart.js の初期化およびデータフェッチを行うスクリプト
  *
  * HTML読み込み後に実行され、Chart.jsの共通オプション定義、
- * since/until パラメータ付きJSONPによるグラフデータ取得、
+ * since/until パラメータ付きJSONによるグラフデータ取得、
  * グラフ描画およびページ自動リロードのタイマー設定を行います。
  */
 document.addEventListener("DOMContentLoaded", () => {
@@ -81,13 +81,21 @@ document.addEventListener("DOMContentLoaded", () => {
         return {};
     }
 
-    // --- JSONP フェッチ・キャッシュ ---
+    // --- JSON フェッチ・キャッシュ ---
+
+    async function fetchJSON(path) {
+        const response = await fetch(path, {mode: 'same-origin', cache: 'no-store'});
+        if (!response.ok) {
+            throw new Error(`Dashboard data request failed: ${response.status}`);
+        }
+        return response.json();
+    }
 
     /** since/until 文字列をキーにしたレスポンスキャッシュ */
     const chartDataCache = {};
 
     /**
-     * since/until パラメータ付きで JSONP リクエストを発行し、結果をキャッシュする。
+     * since/until パラメータ付きで JSON リクエストを発行し、結果をキャッシュする。
      * 同じパラメータのキャッシュが存在する場合は再フェッチしない。
      *
      * @param {Object} params - { since?: string, until?: string }
@@ -99,16 +107,12 @@ document.addEventListener("DOMContentLoaded", () => {
             onComplete(chartDataCache[qs]);
             return;
         }
-        const cbName = 'chartCallback_' + Date.now();
-        window[cbName] = (data) => {
-            chartDataCache[qs] = data;
-            delete window[cbName];
-            onComplete(data);
-        };
-        const sep = qs ? '&' + qs : '';
-        const script = document.createElement('script');
-        script.src = `/api.py?callback=${cbName}&t=${Date.now()}${sep}`;
-        document.body.appendChild(script);
+        fetchJSON(qs ? `/api.py?${qs}` : '/api.py')
+            .then((data) => {
+                chartDataCache[qs] = data;
+                onComplete(data);
+            })
+            .catch((error) => console.error('グラフデータを読み込めませんでした。', error));
     }
 
     // --- Y 軸ヘルパー ---
@@ -260,7 +264,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // --- 初期ロード ---
 
     /**
-     * JSONP 取得後に全グラフを初期化するコールバック
+     * JSON 取得後に全グラフを初期化するコールバック
      *
      * @param {Object} data - api.py から取得した描画用データ
      */
@@ -382,18 +386,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     /**
-     * api_analysis.py から分析データを JSONP で取得する。
+     * api_analysis.py から分析データを JSON で取得する。
      * @param {Function} onComplete - レスポンスデータを受け取るコールバック
      */
     function fetchAnalysisData(onComplete) {
-        const cbName = 'analysisCallback_' + Date.now();
-        window[cbName] = (data) => {
-            delete window[cbName];
-            onComplete(data);
-        };
-        const script = document.createElement('script');
-        script.src = `/api_analysis.py?callback=${cbName}&t=${Date.now()}`;
-        document.body.appendChild(script);
+        fetchJSON('/api_analysis.py')
+            .then(onComplete)
+            .catch((error) => console.error('分析データを読み込めませんでした。', error));
     }
 
     /**
@@ -403,15 +402,21 @@ document.addEventListener("DOMContentLoaded", () => {
     function initAnalysisCharts(data) {
         // --- サマリー統計の反映 ---
         const s = data.summary || {};
-        const setStat = (id, valueHtml) => {
+        const setStat = (id, value, unit) => {
             const el = document.getElementById(id);
-            if (el) el.innerHTML = valueHtml;
+            if (!el || value === undefined) return;
+            const suffix = document.createElement('span');
+            suffix.className = 'stat-unit';
+            suffix.textContent = unit;
+            el.replaceChildren(String(value), suffix);
         };
-        setStat('sumSellIncome', `${formatYen(s.sell_income)}<span class="stat-unit">円</span>`);
-        setStat('sumBuyCost', `${formatYen(s.buy_cost)}<span class="stat-unit">円</span>`);
-        setStat('sumMerit', `${formatYen(s.merit_total)}<span class="stat-unit">円</span>`);
-        setStat('sumBattery',
-            `${s.full_days} / ${s.empty_days}<span class="stat-unit">日（満充電 / 完全放電・全${s.total_days}日）</span>`);
+        if (s.sell_income !== undefined) setStat('sumSellIncome', formatYen(s.sell_income), '円');
+        if (s.buy_cost !== undefined) setStat('sumBuyCost', formatYen(s.buy_cost), '円');
+        if (s.merit_total !== undefined) setStat('sumMerit', formatYen(s.merit_total), '円');
+        if (s.total_days !== undefined) {
+            setStat('sumBattery', `${s.full_days} / ${s.empty_days}`,
+                `日（満充電 / 完全放電・全${s.total_days}日）`);
+        }
 
         // 料金条件の注記
         const r = data.rate || {};

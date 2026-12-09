@@ -20,7 +20,7 @@
 EPLogger/
 ├── scraper.py           # データ取得バッチ（Selenium + CSVマージ）
 ├── app.py               # Flaskダッシュボードサーバ
-├── api.py               # JSONP形式でグラフデータを提供するBlueprint
+├── api.py               # JSON形式でグラフデータを提供するBlueprint
 ├── get_past_weather.py  # 気象庁の過去気象データ取得スクリプト
 ├── report_summary.py    # 音声レポート（LLM要約 → VoiceVox合成 → Cast再生）
 ├── zundamon.modelfile   # Ollamaカスタムモデル定義（ずんだもんっぽくしゃべってくれるキャラクター定義）
@@ -208,7 +208,9 @@ python app.py
 ```
 
 ブラウザで `http://localhost:5000/` にアクセスしてダッシュボードを確認できます。
-LAN内の他端末からは `http://<サーバーのIPアドレス>:5000/` でアクセス可能です。
+LAN内の他端末からは `http://<サーバーのIPアドレス>:5000/` でアクセス可能です。認証機能はないため、信頼できるLANの外に公開しないでください。
+
+グラフの `/api.py` と `/api_analysis.py` は同一オリジンのJSON APIです。以前のJSONPコールバックは使えません。
 
 ### 定期実行（推奨）
 
@@ -395,7 +397,7 @@ graph TD
     subgraph Backend[バックエンド処理 Python]
         Scraper[<strong>scraper.py 等</strong><br>バッチスクレイパー]
         App[<strong>app.py</strong><br>Flaskメインサーバ]
-        API[<strong>api.py</strong><br>JSONP Blueprint]
+        API[<strong>api.py</strong><br>JSON Blueprint]
         Report[<strong>report_summary.py</strong><br>音声レポート]
     end
 
@@ -435,7 +437,7 @@ graph TD
 
     %% 画面表示のフロー
     App ===>|HTTP| HTML
-    API -.->|JSONP非同期通信| HTML
+    API -.->|JSON非同期通信| HTML
     Assets -.->|デザイン・グラフ描画| HTML
 
     %% 音声レポートのフロー

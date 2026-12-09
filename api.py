@@ -1,19 +1,18 @@
 """
-api.py - JSONP形式で電力データをフロントエンドに提供するFlask Blueprint
+api.py - JSON形式で電力データをフロントエンドに提供するFlask Blueprint
 
 このモジュールは `data.csv` と `status.json` の情報を読み込み、
 Chart.js などのフロントエンドグラフ描画ライブラリが必要とする
-成形済みJSONPデータを返却します。
+成形済みJSONデータを返却します。
 """
 
 import os
-import json
 import logging
 import math
 from datetime import datetime, timedelta
 
 import pandas as pd
-from flask import Blueprint, request, current_app, Response
+from flask import Blueprint, request, current_app
 
 view_data_bp = Blueprint('view_data', __name__)
 
@@ -28,18 +27,30 @@ AUTO_RELOAD_MS = 30 * 60 * 1000  # 30分（ミリ秒）
 
 logger = logging.getLogger(__name__)
 
+
+def _json_response(data):
+    """Send telemetry as strict JSON; missing/non-finite measurements are null."""
+    def normalize(value):
+        if isinstance(value, dict):
+            return {key: normalize(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [normalize(item) for item in value]
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        return value
+
+    response = current_app.json.response(normalize(data))
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @view_data_bp.route('/api.py')
 def view_data():
     """
-    CSVから電力データを取得・成形し、JSONP形式（application/javascript）でレスポンスを返す。
-    
-    URLパラメータ:
-        callback (str): JSONPのコールバック関数名。デフォルトは 'callback'。
-        
-    戻り値:
-        Response: `callbackName({ ...データ... });` 形式のJavaScript文字列。
+    CSVの電力データを返す。since/until（yyyyMMdd）で期間を絞り込める。
     """
-    callback = request.args.get('callback', 'callback')
 
     if not os.path.exists(PUBLIC_CSV):
         # データがない場合は空のデータを返す
@@ -49,8 +60,7 @@ def view_data():
             "daily_labels": [], "daily_datasets": [],
             "reload_ms": AUTO_RELOAD_MS
         }
-        json_data = json.dumps(data)
-        return Response(f"{callback}({json_data});", mimetype='application/javascript')
+        return _json_response(data)
 
     df = pd.read_csv(PUBLIC_CSV, encoding=CSV_ENCODING)
 
@@ -303,13 +313,9 @@ def view_data():
         "daily_weather_summary": daily_weather_summary,
         "hourly_weather_summary": hourly_weather_summary,
         "reload_ms": AUTO_RELOAD_MS,
-        "debug_weather_path": weather_csv_path,
-        "debug_weather_exists": os.path.exists(weather_csv_path)
     }
 
-    # JSONシリアライズして JSONP 文字列として返す
-    json_data = json.dumps(data)
-    return Response(f"{callback}({json_data});", mimetype='application/javascript')
+    return _json_response(data)
 
 
 # --- 料金設定（東京電力 従量電灯B 50A 相当の標準値。実際の契約に合わせて調整可） ---
@@ -378,18 +384,12 @@ def _buy_energy_charge(kwh):
 @view_data_bp.route('/api_analysis.py')
 def view_analysis():
     """
-    経済効果と蓄電池運用分析のデータを集計し、JSONP形式で返す。
+    経済効果と蓄電池運用分析のデータを集計し、JSON形式で返す。
 
     月次の電力収支・経済効果（実収支とシステム導入メリットの両建て）、
     および時間帯別の充放電・SOC推移を成形して返却する。
 
-    URLパラメータ:
-        callback (str): JSONPのコールバック関数名。デフォルトは 'callback'。
-
-    戻り値:
-        Response: `callbackName({ ...データ... });` 形式のJavaScript文字列。
     """
-    callback = request.args.get('callback', 'callback')
 
     empty = {
         "monthly_labels": [], "econ_actual": [], "econ_merit": [],
@@ -399,7 +399,7 @@ def view_analysis():
     }
 
     if not os.path.exists(PUBLIC_CSV):
-        return Response(f"{callback}({json.dumps(empty)});", mimetype='application/javascript')
+        return _json_response(empty)
 
     df = pd.read_csv(PUBLIC_CSV, encoding=CSV_ENCODING)
     col_date = df.columns[0]
@@ -517,4 +517,4 @@ def view_analysis():
         "summary": summary,
         "rate": rate,
     }
-    return Response(f"{callback}({json.dumps(data)});", mimetype='application/javascript')
+    return _json_response(data)
